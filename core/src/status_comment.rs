@@ -269,7 +269,6 @@ impl FromStr for StatusComment {
                         status_comment.noise = noise.and_then(Decimal::from_f32)
                     } else {
                         unparsed.push(part);
-                        continue;
                     }
                 // medium RF format: RF:+x.x/y.yppm/+z.zdB/+a.adB@10km[b]
                 // a.a: sender signal quality [dB]
@@ -295,7 +294,6 @@ impl FromStr for StatusComment {
                         status_comment.senders_messages = senders_messages;
                     } else {
                         unparsed.push(part);
-                        continue;
                     }
                 // long RF format: RF:+x.x/y.yppm/+z.zdB/+a.adB@10km[b]/+c.cdB@10km[d/e]
                 // c.c: good senders signal quality [dB]
@@ -332,11 +330,9 @@ impl FromStr for StatusComment {
                         status_comment.good_and_bad_senders = good_and_bad_senders;
                     } else {
                         unparsed.push(part);
-                        continue;
                     }
                 } else {
                     unparsed.push(part);
-                    continue;
                 }
             // Geoid offset: EGM96:±XXXm or GeoidSepar:±XXXm
             // ±XXX: signed integer value in meters
@@ -572,6 +568,35 @@ mod tests {
                 ..Default::default()
             }
         )
+    }
+
+    // Unrecognised RF formats used to `continue` without advancing the token
+    // index, looping forever and growing `unparsed` until the process ran out
+    // of memory. Seen from receiver OGNHU14 running v0.2.9.
+    #[test]
+    fn test_rf_unrecognised_format_does_not_hang() {
+        let result =
+            "v0.2.9.RPI-GPU CPU:0.2 RAM:200.0/968.2MB NTP:0.3ms/+0.0ppm +42.0C RF:+0.0ppm/-96.5dB"
+                .parse::<StatusComment>()
+                .unwrap();
+        assert_eq!(result.unparsed, Some("RF:+0.0ppm/-96.5dB".to_string()));
+        assert_eq!(result.rf_correction_manual, None);
+        assert_eq!(result.version, Some("0.2.9".to_string()));
+        assert_eq!(result.platform, Some("RPI-GPU".to_string()));
+    }
+
+    #[test]
+    fn test_rf_unparseable_values_do_not_hang() {
+        // Right value counts (3, 6 and 10) but values that fail to parse
+        for rf in [
+            "RF:+0.5+0.0ppm/+5.96dB",
+            "RF:+0.5-1.1ppm/-0.16dB/+7.1dB@10km[19481]",
+            "RF:+0.5-1.1ppm/-0.16dB/+7.1dB@10km[19481]/+16.8dB@10km[7/13]",
+        ] {
+            let result = format!("{rf} EGM96:+50m").parse::<StatusComment>().unwrap();
+            assert_eq!(result.unparsed, Some(rf.to_string()));
+            assert_eq!(result.geoid_offset, Some(50));
+        }
     }
 
     #[test]
